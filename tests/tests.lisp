@@ -201,6 +201,18 @@
 
 (defun tests--positions ()
   "Exercise the offset and line a rejection reports."
+  (let ((grammar (make-source-grammar :block-comments-permitted-p t)))
+    (dolist (case (list (list (format nil "1~%2~%") 2 2)
+                        (list (format nil "1 ; comment~%#|#|x|#|#~% (2~%3)~%") 3 23)))
+      (destructuring-bind (source line offset) case
+        (test-assert
+         (handler-case
+             (progn (read-source source grammar) nil)
+           (sexp-config-error (condition)
+             (and (eq (sexp-config-error-kind condition) :multiple-forms)
+                  (= (sexp-config-error-line condition) line)
+                  (= (sexp-config-error-offset condition) offset))))
+         "multiple forms point to the second form's first character"))))
   (let ((grammar (tests--grammar)))
     (flet ((line-of (source)
              (handler-case

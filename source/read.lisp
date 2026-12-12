@@ -178,12 +178,26 @@ of a block comment or an octet vector, and only when GRAMMAR permits one."
     #-sb-thread
     (create)))
 
-(defun read--form (stream grammar locate)
-  "Read and validate the one form the string STREAM holds, after its scan succeeded.
+(defun read--next-offset (stream source)
+  "Skip whitespace and scanned comments, leaving STREAM at the next form or EOF."
+  (loop for next = (peek-char t stream nil nil)
+        for offset = (or (file-position stream) 0)
+        do (cond
+             ((eql next #\;)
+              (loop for character = (read-char stream nil nil)
+                    until (or (null character) (char= character #\Newline))))
+             ((and (eql next #\#) (< (1+ offset) (length source))
+                   (char= (char source (1+ offset)) #\|))
+              (read-char stream)
+              (read-char stream)
+              (read--skip-block-comment stream))
+             (t
+              (return offset)))))
 
-LOCATE maps a stream position to its one-based line for diagnostics. The form is
-read with evaluation disabled inside a throwaway package that is deleted
-afterward."
+(defun read--form (stream grammar source)
+  "Read and validate the single form in the scanned string SOURCE via STREAM.
+
+Read with evaluation disabled inside a throwaway package deleted afterward."
   (let ((position       0)
         (start          (or (file-position stream) 0))
         (reader-package (read--make-reader-package grammar)))
@@ -192,7 +206,7 @@ afterward."
                     :kind    kind
                     :label   (source-grammar-label grammar)
                     :offset  offset
-                    :line    (funcall locate offset)
+                    :line    (grammar--source-line source offset)
                     :message (apply #'format nil control arguments))))
       (unwind-protect
            (handler-case
@@ -218,11 +232,11 @@ afterward."
                      (when (eq form end)
                        (fail-at :no-form 0 "~A contains no form."
                                 (source-grammar-label grammar)))
-                     (unless (eq (read stream nil end) end)
-                       (fail-at :multiple-forms
-                                (- (or (file-position stream) start) start)
-                                "~A must contain exactly one top-level form."
-                                (source-grammar-label grammar)))
+                     (let ((offset (read--next-offset stream source)))
+                       (unless (eq (read stream nil end) end)
+                         (fail-at :multiple-forms offset
+                                  "~A must contain exactly one top-level form."
+                                  (source-grammar-label grammar))))
                      (validate-tree form grammar))))
              (sexp-config-error (condition)
                (error condition))
@@ -244,8 +258,7 @@ confining which files may be read at all, remain the caller's responsibility;
 READ-SOURCE-FILE does both for one file."
   (scan-source source grammar)
   (with-input-from-string (stream source)
-    (read--form stream grammar
-                (lambda (offset) (grammar--source-line source offset)))))
+    (read--form stream grammar source)))
 
 (defun read--file-source (pathname grammar &key maximum-octets external-format)
   "Capture one file source, bounding physical stream positions before reading Lisp data."
