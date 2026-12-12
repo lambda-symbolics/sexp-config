@@ -26,6 +26,15 @@
 
 (defun tests--scanning ()
   "Exercise the pre-reader scan across unsupported syntax and vocabulary."
+  (let* ((calls   nil)
+         (grammar (make-source-grammar :keywords '(:version :name)
+                                       :keyword-predicate
+                                       (lambda (name)
+                                         (push name calls)
+                                         (string= name "extra")))))
+    (test-assert (and (equal (read-source "(:NaMe :extra)" grammar) '(:name :extra))
+                      (equal calls '("extra")))
+                 "only names outside the case-insensitive vocabulary reach the predicate"))
   (let ((grammar (tests--grammar)))
     (dolist (case *rejected-sources*)
       (let ((kind (rejection-kind

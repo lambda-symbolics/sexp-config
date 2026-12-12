@@ -26,16 +26,12 @@ colon is qualifying a name."
 
 TOKEN still carries its leading colon; a grammar predicate receives the name
 without it."
-  (let ((keywords  (source-grammar-keywords grammar))
+  (let ((tokens    (grammar--keyword-tokens grammar))
         (predicate (source-grammar-keyword-predicate grammar)))
     (and (plusp (length token))
          (char= (char token 0) #\:)
-         (or (and (null keywords) (null predicate))
-             (not (null
-                   (some (lambda (keyword)
-                           (string-equal token
-                                         (format nil ":~A" (symbol-name keyword))))
-                         keywords)))
+         (or (and (null tokens) (null predicate))
+             (and tokens (gethash token tokens))
              (and predicate
                   (not (null (funcall predicate (subseq token 1)))))))))
 

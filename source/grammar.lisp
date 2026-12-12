@@ -13,6 +13,11 @@
     :reader        source-grammar-keywords
     :type          list
     :documentation "The accepted keyword designators, or NIL to accept any keyword.")
+   (keyword-tokens
+    :initarg       :keyword-tokens
+    :reader        grammar--keyword-tokens
+    :type          (or null hash-table)
+    :documentation "Case-insensitive index of accepted tokens, including the colon.")
    (keyword-predicate
     :initarg       :keyword-predicate
     :reader        source-grammar-keyword-predicate
@@ -84,6 +89,13 @@
     :type          (member short-float single-float double-float long-float)
     :documentation "The float type an unmarked float reads as."))
   (:documentation "The bounded data dialect one configuration source may use."))
+
+(defun grammar--index-keywords (keywords)
+  "Index literal keyword spellings once, preserving the original symbol list."
+  (when keywords
+    (let ((tokens (make-hash-table :test #'equalp :size (length keywords))))
+      (dolist (keyword keywords tokens)
+        (setf (gethash (concatenate 'string ":" (symbol-name keyword)) tokens) t)))))
 
 (defun make-source-grammar
     (&key
@@ -173,6 +185,7 @@ printer's setting so floats keep their type."
   (make-instance 'source-grammar
                  :label                     label
                  :keywords                  (copy-list keywords)
+                 :keyword-tokens            (grammar--index-keywords keywords)
                  :keyword-predicate         keyword-predicate
                  :maximum-depth             maximum-depth
                  :maximum-nodes             maximum-nodes
