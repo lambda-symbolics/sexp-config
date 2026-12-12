@@ -281,6 +281,18 @@
                                 (make-source-grammar :maximum-nodes 4))))
        :data-too-large)
    "the scan bounds list allocation before invoking the Lisp reader")
+  (dolist (case '(("#(1)" 2) ("#( 1)" 2) ("#(#|note|#1)" 2)
+                  ("#(1 2)" 3) ("#(1 #|note|#2)" 3)))
+    (destructuring-bind (source nodes) case
+      (flet ((read-vector (limit)
+               (read-source source (make-source-grammar :maximum-nodes              limit
+                                                        :octet-vectors-permitted-p  t
+                                                        :block-comments-permitted-p t))))
+        (test-assert (eq (rejection-kind (lambda () (read-vector (1- nodes))))
+                         :data-too-large)
+                     "each octet costs one source node, even next to dispatch syntax")
+        (test-assert (= (length (read-vector nodes)) (1- nodes))
+                     "the exact source budget accepts the vector"))))
   (test-assert
    (eq (rejection-kind
         (lambda () (scan-source "\"a\\\"bc\""

@@ -242,11 +242,10 @@ Offsets count characters, or UTF-8 octets when OCTET-OFFSETS-P."
                  (setf in-token-p
                        (and (not in-string-p) (not in-line-comment-p)
                             (zerop block-comment-depth)
-                            (not (scan--delimiter-p character))))
-                 (if (or in-string-p in-line-comment-p (plusp block-comment-depth)
-                         (scan--boundary-p character))
-                     (get-output-stream-string bare)
-                     (write-char character bare))))
+                            (not (scan--boundary-p character))))
+                 (if in-token-p
+                     (write-char character bare)
+                     (get-output-stream-string bare))))
       (when (plusp block-comment-depth)
         (fail :invalid-syntax "~A contains an unterminated block comment." label))
       (when in-string-p
