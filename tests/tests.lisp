@@ -1,5 +1,76 @@
 (in-package #:sexp-config/tests)
 
+(defun tests--next-source ()
+  "Exercise bounded framing without consuming the following form."
+  (let ((grammar (make-source-grammar :label                        "frames"
+                                      :block-comments-permitted-p   t
+                                      :octet-vectors-permitted-p    t
+                                      :readable-strings-permitted-p t
+                                      :maximum-nodes                2)))
+    (with-input-from-string (stream (format nil "#(#|c|#1)#A((1) CHARACTER . \"x\")~%#(256)"))
+      (test-assert (equalp (sexp-config:read-next-source stream grammar) #(1))
+                   "a vector ends before the following string descriptor")
+      (test-assert (string= (sexp-config:read-next-source stream grammar) "x")
+                   "a complete descriptor is captured as one form")
+      (test-assert
+       (handler-case
+           (progn (sexp-config:read-next-source stream grammar) nil)
+         (sexp-config-error (condition)
+           (and (eq (sexp-config-error-kind condition) :invalid-value)
+                (string= (sexp-config:sexp-config-error-label condition) "frames")
+                (= (sexp-config-error-line condition) 2)
+                (= (sexp-config-error-offset condition) 1))))
+       "dispatch diagnostics are relative to the current frame"))
+    (with-input-from-string (stream "#(1 2)")
+      (test-assert (eq (rejection-kind (lambda () (sexp-config:read-next-source stream grammar)))
+                       :data-too-large)
+                   "the first adjacent octet counts in a framed read")))
+  (let ((grammar (make-source-grammar)))
+    (dolist (case (list (list "()()" nil nil)
+                       (list "nil t" nil t)
+                       (list "\"a\\\"b\"42" "a\"b" 42)
+                       (list (format nil "; before~%(:x \"multi~%line\")(:y)")
+                             (list :x (format nil "multi~%line")) '(:y))))
+      (with-input-from-string (stream (first case))
+        (multiple-value-bind (form eof-p) (sexp-config:read-next-source stream grammar)
+          (test-assert (and (not eof-p) (equal form (second case))) "first framed value"))
+        (multiple-value-bind (form eof-p) (sexp-config:read-next-source stream grammar)
+          (test-assert (and (not eof-p) (equal form (third case))) "following value is intact"))
+        (multiple-value-bind (form eof-p) (sexp-config:read-next-source stream grammar)
+          (test-assert (and (null form) eof-p) "EOF is distinct from NIL data"))))
+    (dolist (source '("(" "(1" "\"unfinished" "(\"unfinished\\"))
+      (with-input-from-string (stream source)
+        (test-assert (eq (rejection-kind (lambda () (sexp-config:read-next-source stream grammar)))
+                         :invalid-syntax)
+                     "incomplete input is not clean EOF")))
+    (dolist (limit '(3 4))
+      (with-input-from-string (stream "(\"é\")()")
+        (test-assert (eq (rejection-kind
+                          (lambda () (sexp-config:read-next-source stream grammar :maximum-octets limit)))
+                         :data-too-large)
+                     "stream capture counts UTF-8 octets")))
+    (with-input-from-string (stream "(\"é\")()")
+      (test-assert (equal (sexp-config:read-next-source stream grammar :maximum-octets 6) '("é"))
+                   "exact UTF-8 capture bound is accepted")
+      (test-assert (char= (peek-char nil stream) #\() "the next form has not been consumed"))
+    (test-assert (eq (rejection-kind (lambda () (read-source "\"é\"" grammar :maximum-octets 3)))
+                     :data-too-large)
+                 "captured strings have the same UTF-8 bound")
+    (test-assert (string= (read-source "\"é\"" grammar :maximum-octets 4) "é")
+                 "captured strings accept the exact octet bound"))
+  (let ((grammar (make-source-grammar
+                  :top-level-list-required-p t :line-comments-permitted-p nil
+                  :whitespace-characters '(#\Space #\Tab #\Newline #\Return)
+                  :maximum-depth 2 :maximum-nodes 6 :maximum-string-characters 3)))
+    (dolist (source (list "nil" "; comment" "(1 ; comment)" "(#x1)" "(((1)))"
+                          "(1 2 3 4 5 6 7)" "(\"long\")" (string #\Page)))
+      (with-input-from-string (stream source)
+        (test-assert (rejection-kind (lambda () (sexp-config:read-next-source stream grammar)))
+                     "stream profile applies syntax and preflight bounds")))
+    (with-input-from-string (stream " (\";#\")()")
+      (test-assert (equal (sexp-config:read-next-source stream grammar) '(";#"))
+                   "syntax restrictions do not affect quoted contents"))))
+
 (defun tests--grammar (&rest arguments)
   "Return a test grammar accepting a small keyword vocabulary."
   (apply #'make-source-grammar
@@ -416,6 +487,7 @@
   (tests--readable-strings)
   (tests--grammar-validation)
   (tests--archive-syntax)
+  (tests--next-source)
   (tests--source-files)
   (format t "~&~:D sexp-config tests passed.~%" *test-count*)
   nil)
