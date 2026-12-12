@@ -94,15 +94,14 @@ reaching one of these means the scan and the readtable disagree."
            (decf depth))))))
   (values))
 
-(defun read--octet-vector (stream)
+(defun read--octet-vector (stream reject)
   "Read the rest of one #( ) vector whose opening was already read, as octets."
   (let ((elements (read-delimited-list #\) stream t)))
     (unless (every (lambda (element) (typep element '(integer 0 255))) elements)
-      (read--reject-syntax :invalid-value
-                           "A #( ) vector may hold only integers from 0 to 255."))
+      (funcall reject "A #( ) vector may hold only integers from 0 to 255."))
     (coerce elements '(vector (unsigned-byte 8)))))
 
-(defun read--readable-string (stream)
+(defun read--readable-string (stream reject)
   "Decode only the rank-one character-string spelling of #A, without array allocation."
   (let ((body (read stream t nil t)))
     (unless (and (consp body) (consp (rest body))
@@ -115,32 +114,33 @@ reaching one of these means the scan and the readtable disagree."
                                   :test #'string=)))
                  (stringp (rest (rest body)))
                  (= (first (first body)) (length (rest (rest body)))))
-      (read--reject-syntax :invalid-value
-                           "#A must describe one rank-one character string of matching length."))
+      (funcall reject "#A must describe one rank-one character string of matching length."))
     (rest (rest body))))
 
-(defun read--dispatch-function (grammar)
+(defun read--dispatch-function (grammar fail-at)
   "Return the # reader for GRAMMAR, admitting only the syntax it permits.
 
 A nested block comment returns no values, so it reads as whitespace the way the
 standard reader treats it; an octet vector returns its vector."
   (lambda (stream character)
     (declare (ignore character))
-    (let ((next (read-char stream nil nil)))
-      (cond
-        ((and (eql next #\|) (source-grammar-block-comments-permitted-p grammar))
-         (read--skip-block-comment stream))
-        ((and (eql next #\() (source-grammar-octet-vectors-permitted-p grammar))
-         (read--octet-vector stream))
-        ((and (member next '(#\a #\A))
-              (source-grammar-readable-strings-permitted-p grammar))
-         (read--readable-string stream))
-        (t
-         (read--reject-syntax
-          :invalid-syntax
-          (format nil "Unsupported reader syntax #~@[~C~]." next)))))))
+    (let ((offset (1- (or (file-position stream) 1)))
+          (next   (read-char stream nil nil)))
+      (flet ((reject (message)
+               (funcall fail-at :invalid-value offset "~A: ~A"
+                        (source-grammar-label grammar) message)))
+        (cond
+          ((and (eql next #\|) (source-grammar-block-comments-permitted-p grammar))
+           (read--skip-block-comment stream))
+          ((and (eql next #\() (source-grammar-octet-vectors-permitted-p grammar))
+           (read--octet-vector stream #'reject))
+          ((and (member next '(#\a #\A))
+                (source-grammar-readable-strings-permitted-p grammar))
+           (read--readable-string stream #'reject))
+          (t
+           (funcall fail-at :invalid-syntax offset "Unsupported reader syntax #~@[~C~]." next)))))))
 
-(defun read--restricted-readtable (grammar)
+(defun read--restricted-readtable (grammar fail-at)
   "Return a fresh standard readtable narrowed to what GRAMMAR accepts.
 
 Quoting and dispatch are removed. The scan refuses those characters first;
@@ -153,7 +153,7 @@ of a block comment or an octet vector, and only when GRAMMAR permits one."
     (if (or (source-grammar-block-comments-permitted-p grammar)
             (source-grammar-octet-vectors-permitted-p grammar)
             (source-grammar-readable-strings-permitted-p grammar))
-        (set-macro-character #\# (read--dispatch-function grammar) t readtable)
+        (set-macro-character #\# (read--dispatch-function grammar fail-at) t readtable)
         (set-macro-character #\# #'read--unsupported-syntax t readtable))
     readtable))
 
@@ -202,7 +202,7 @@ afterward."
                      (*read-base*     10)
                      (*read-default-float-format*
                        (source-grammar-read-default-float-format grammar))
-                     (*readtable*     (read--restricted-readtable grammar))
+                     (*readtable*     (read--restricted-readtable grammar #'fail-at))
                      (end             (list :end)))
                  ;; This handler declines, so the enclosing HANDLER-CASE still
                  ;; runs. It exists only to record how far the reader had got

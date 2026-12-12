@@ -482,6 +482,25 @@
                                                             :maximum-octets 4)))
                               :data-too-large)
                           "a file over its octet bound is refused before reading")
+             (dolist (bad '("#(256)" "#A((2) CHARACTER . \"x\")"))
+               (let ((text    (format nil ";é~% ~A" bad))
+                     (grammar (make-source-grammar :label                        "EXAMPLE"
+                                                   :octet-vectors-permitted-p    t
+                                                   :readable-strings-permitted-p t)))
+                 (write-source text)
+                 (dolist (file-p '(nil t))
+                   (test-assert
+                    (handler-case
+                        (progn (if file-p
+                                   (read-source-file pathname grammar)
+                                   (read-source text grammar))
+                               nil)
+                      (sexp-config-error (condition)
+                        (and (eq (sexp-config-error-kind condition) :invalid-value)
+                             (string= (sexp-config:sexp-config-error-label condition) "EXAMPLE")
+                             (= (sexp-config-error-line condition) 2)
+                             (= (sexp-config-error-offset condition) (if file-p 5 4)))))
+                    "invalid data reports the labeled dispatch start in source units"))))
              (write-source (format nil "(:archive \"é\"~%  'x)"))
              (test-assert
               (handler-case
